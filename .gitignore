@@ -1,0 +1,16 @@
+# Variáveis de ambiente com credenciais reais (mantém apenas o .env.example)
+.env
+.env.*
+!.env.example
+
+# Dados persistentes e banco SQLite local do n8n
+n8n_data/
+.n8n/
+*.sqlite
+*.sqlite3
+
+# Arquivos temporários de sistema operacional e editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
