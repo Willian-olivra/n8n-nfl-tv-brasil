@@ -1,0 +1,236 @@
+{
+  "name": "NFL - Notificador TV Brasil",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a61b6a6c-4765-4103-8f69-17d19f658a9f",
+      "name": "Buscar Jogos NFL (API ESPN)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -256,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst events = data.events || [];\nconst semana = data.week?.number || 'Atual';\nconst jogosFiltrados = [];\n\nfor (const event of events) {\n  const comp = event.competitions[0];\n  const status = comp.status.type.state; // 'pre' = agendado, 'in' = ao vivo, 'post' = encerrado\n\n  // Ignora jogos ja finalizados\n  if (status === 'post') continue;\n\n  const dataUTC = new Date(event.date);\n\n  // Converte data e hora UTC para horario de Brasilia (BRT)\n  const dataBR = dataUTC.toLocaleString('pt-BR', {\n    timeZone: 'America/Sao_Paulo',\n    weekday: 'short',\n    day: '2-digit',\n    month: '2-digit',\n    hour: '2-digit',\n    minute: '2-digit'\n  });\n\n  const diaSemana = dataUTC.toLocaleDateString('en-US', {\n    timeZone: 'America/Sao_Paulo',\n    weekday: 'short'\n  });\n\n  const horaBR = parseInt(\n    dataUTC.toLocaleTimeString('pt-BR', {\n      timeZone: 'America/Sao_Paulo',\n      hour: '2-digit',\n      hour12: false\n    }),\n    10\n  );\n\n  const tvEUA = comp.broadcasts?.[0]?.names?.[0] || 'N/A';\n\n  // Regra de negocio: mapeia onde cada janela de jogo passa no Brasil\n  let ondeAssistirBR = 'NFL Game Pass (DAZN)';\n  if (tvEUA.includes('Netflix')) {\n    ondeAssistirBR = 'Netflix (Jogo Especial)';\n  } else if (diaSemana === 'Thu' && horaBR >= 20) {\n    ondeAssistirBR = 'ESPN / Disney+ (Thursday Night Football)';\n  } else if (diaSemana === 'Sun' && horaBR >= 13 && horaBR <= 18) {\n    ondeAssistirBR = 'ESPN / Disney+ / SporTV / GeTV (Grade Dominical)';\n  } else if (diaSemana === 'Sun' && horaBR >= 20) {\n    ondeAssistirBR = 'ESPN / Disney+ (Sunday Night Football)';\n  } else if (diaSemana === 'Mon' && horaBR >= 20) {\n    ondeAssistirBR = 'ESPN / Disney+ (Monday Night Football)';\n  }\n\n  const home = comp.competitors.find(t => t.homeAway === 'home')?.team.shortDisplayName || 'Home';\n  const away = comp.competitors.find(t => t.homeAway === 'away')?.team.shortDisplayName || 'Away';\n\n  jogosFiltrados.push({\n    jogo: away + ' @ ' + home,\n    horario_br: dataBR,\n    tv_eua: tvEUA,\n    onde_assistir_br: ondeAssistirBR\n  });\n}\n\n// Agrega os jogos filtrados em um boletim formatado em HTML\nlet mensagem = '🏈 <b>AGENDA NFL - SEMANA ' + semana + '</b>\\n';\nmensagem += '🕒 <i>Horários de Brasília (BRT)</i>\\n\\n';\n\nfor (const j of jogosFiltrados) {\n  mensagem += '🔹 <b>' + j.jogo + '</b>\\n';\n  mensagem += '📅 ' + j.horario_br + '\\n';\n  mensagem += '📺 ' + j.onde_assistir_br + '\\n\\n';\n}\n\nmensagem += '📊 <i>Total de jogos futuros: ' + jogosFiltrados.length + '</i>';\n\nreturn [\n  {\n    json: {\n      semana: semana,\n      total_jogos: jogosFiltrados.length,\n      jogos: jogosFiltrados,\n      mensagem: mensagem\n    }\n  }\n];"
+      },
+      "id": "7431f428-afe9-4a0a-b946-fb42c48bf21d",
+      "name": "Filtrar e Mapear Canais BR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-jogos-1",
+              "leftValue": "={{ $json.total_jogos }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4ca4aca7-9129-4353-b8a3-3eaf4ab66c80",
+      "name": "Existem Jogos Futuros?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        240,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8801551608",
+        "text": "={{ $json.mensagem }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "9d8fab3b-645a-41a1-9e27-1b8f46edf4f8",
+      "name": "Enviar Agenda no Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        512,
+        -128
+      ],
+      "webhookId": "d226c10e-c923-42bc-86e0-ff517ae40b8a",
+      "credentials": {
+        "telegramApi": {
+          "id": "Ule4TZjTxPCues0A",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "f3e4c9f2-8e1f-4fdd-b9e8-abfcb7034b5e",
+      "name": "Sem Jogos Futuros (Encerrar)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        512,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8801551608",
+        "text": "=🚨 <b>FALHA NA AUTOMAÇÃO NFL</b>\n\n📍 <b>Etapa:</b> Buscar Jogos NFL (API ESPN)\n❌ <b>Detalhes:</b> {{ $json.error?.message || $json.message || 'Falha de rede ou timeout' }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "db3dca92-2819-4770-85ce-34d2968af035",
+      "name": "Alerta de Erro Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        208
+      ],
+      "webhookId": "dac495d7-a7cc-432b-be76-df08de0c93d0",
+      "credentials": {
+        "telegramApi": {
+          "id": "Ule4TZjTxPCues0A",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                4,
+                1
+              ],
+              "triggerAtHour": 21
+            },
+            {
+              "field": "weeks",
+              "triggerAtHour": 14
+            }
+          ]
+        }
+      },
+      "id": "5516bcd7-5f09-4fca-8154-f9d742b413f9",
+      "name": "Agendamento (Qui 21h / Dom 14h  / Seg 21h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -496,
+        96
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Buscar Jogos NFL (API ESPN)": {
+      "main": [
+        [
+          {
+            "node": "Filtrar e Mapear Canais BR",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alerta de Erro Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar e Mapear Canais BR": {
+      "main": [
+        [
+          {
+            "node": "Existem Jogos Futuros?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Existem Jogos Futuros?": {
+      "main": [
+        [
+          {
+            "node": "Enviar Agenda no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sem Jogos Futuros (Encerrar)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agendamento (Qui 21h / Dom 14h  / Seg 21h)": {
+      "main": [
+        [
+          {
+            "node": "Buscar Jogos NFL (API ESPN)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "2Rc04sdCKpmTLCyN",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "94156137-2f4c-42fd-a60a-21be43c09334",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a07d0e54726c10582dc4d69d64866f27c503f5b7a70b8ec864a7ed9106f4dd02"
+  },
+  "nodeGroups": [],
+  "id": "kwslcuvptaMuxrmO",
+  "tags": []
+}
